@@ -1429,8 +1429,11 @@ void bcm4360_core_set_scanning(struct bcm4360_core *c, bool on)
 		mhf(c, 1, 0x0010, 0x0010, 3);
 		w->bcn_promisc_scan = 1;
 		mac_bcn_promisc(c);
-		if (w->associated)
-			CORE_MAC_CALL(c, bcm4360_bmac_tx_fifo_suspend(m, 1));
+		/* wlc_scan suspends the data FIFO here and keeps it so across its channel
+		 * changes (the byte wlc+0x64, which nothing sets in this driver). mac80211's
+		 * software scan stops its own queues instead and comes back to the home
+		 * channel to send; a FIFO suspended here would hold what was posted until
+		 * the first channel change resumes it, on the wrong channel. */
 	} else {
 		mac_suspend(c);
 		mhf(c, 1, 0x0400, 0, 3);
@@ -1440,8 +1443,6 @@ void bcm4360_core_set_scanning(struct bcm4360_core *c, bool on)
 		mac_enable(c);
 		if (c->phy)
 			bcm4360_phy_clear_tssi(c->phy);
-		if (w->associated)
-			CORE_MAC_CALL(c, bcm4360_bmac_tx_fifo_resume(m, 1));
 		w->scanning = 0;
 		if (c->phy)
 			bcm4360_phy_hold_upd(c->phy, 2, false);

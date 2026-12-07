@@ -192,6 +192,8 @@ void bcm4360_core_intrson(struct bcm4360_core *c);
 int bcm4360_core_tx(struct bcm4360_core *c, void *pkt, const struct bcm4360_txparams *p);
 /* headroom the core needs in front of a frame to transmit */
 u32 bcm4360_core_tx_headroom(struct bcm4360_core *c);
+/* frames posted to the transmit FIFOs that have no status yet */
+u32 bcm4360_core_tx_pending(struct bcm4360_core *c);
 /* received frames dropped by the core, by reason (since the last up): too short for the
  * receive header, longer than its buffer, PHY error, FCS error, too short a frame, A-MSDU */
 #define BCM4360_RX_DROP_REASONS	6
