@@ -611,7 +611,8 @@ void bcm4360_deliver(struct bcm4360_dev *dev)
 		if (bar && vif) {
 			local_bh_disable();
 			ieee80211_send_bar(vif, agg_ra, agg_tid,
-					   (agg_seq + 1) & (IEEE80211_SN_MODULO - 1));
+					   IEEE80211_SN_TO_SEQ((agg_seq + 1) &
+							       (IEEE80211_SN_MODULO - 1)));
 			local_bh_enable();
 		}
 	}
