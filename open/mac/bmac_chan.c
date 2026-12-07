@@ -161,20 +161,25 @@ static void mute_tx_fifos(struct bcm4360_mac *mac, bool on)
 
 /*
  * docs/re/spec/bmac-init.md, E4 step 2: entry 63 of the address match table
- * cleared (mute: the MAC stops acknowledging) or the saved hardware address
- * restored (unmute).
+ * cleared (mute: the MAC stops acknowledging) or the interface's address
+ * restored (unmute). That is the current address, which mac80211 may have
+ * set to another one than the saved hardware address: restoring the latter
+ * would make the MAC deaf to frames for the interface after every mute.
  */
 static void mute_addrmatch(struct bcm4360_mac *mac, bool on)
 {
+	u8 addr[6];
+
 	if (mac->mac_rev < AMT_MIN_MAC_REV) {
 		/* MAC revisions below 40: wlc_bmac_set_addrmatch(0, ...); not this card */
 		return;
 	}
-	if (on)
+	if (on) {
 		bcm4360_bmac_write_amt(mac, AMT_IDX_LOCAL, ether_null, 0);
-	else
-		bcm4360_bmac_write_amt(mac, AMT_IDX_LOCAL, mac->hw_etheraddr,
-				       AMT_ATTR_OR | AMT_ATTR_BIT3);
+	} else {
+		bcm4360_bmac_env_pub_etheraddr(mac, addr);
+		bcm4360_bmac_write_amt(mac, AMT_IDX_LOCAL, addr, AMT_ATTR_OR | AMT_ATTR_BIT3);
+	}
 }
 
 /*

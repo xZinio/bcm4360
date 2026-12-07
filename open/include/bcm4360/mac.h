@@ -154,6 +154,7 @@ void bcm4360_bmac_set_cwmin(struct bcm4360_mac *mac, u16 v);			/* B11 */
 void bcm4360_bmac_set_cwmax(struct bcm4360_mac *mac, u16 v);			/* B11 */
 void bcm4360_bmac_set_hw_etheraddr(struct bcm4360_mac *mac, const u8 *addr);	/* E1 */
 void bcm4360_bmac_hw_etheraddr(struct bcm4360_mac *mac, u8 *out);		/* E1 */
+void bcm4360_bmac_upd_shm_etheraddr(struct bcm4360_mac *mac);
 void bcm4360_bmac_set_rcmta(struct bcm4360_mac *mac, s32 idx, const u8 *addr);	/* E3 */
 void bcm4360_bmac_retrylimit_upd(struct bcm4360_mac *mac, u16 srl, u16 lrl);	/* E7 */
 void bcm4360_bmac_write_ihr(struct bcm4360_mac *mac, u32 reg, u16 v);		/* F1 */

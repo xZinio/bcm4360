@@ -1094,12 +1094,27 @@ static void bmac_init_btc_params_vars(struct bcm4360_mac *mac, u16 p)
 }
 
 /*
+ * The interface's address in shared memory (MAC revisions 40 and up), taken
+ * from the upper layer. Also called when the address changes after init.
+ */
+void bcm4360_bmac_upd_shm_etheraddr(struct bcm4360_mac *mac)
+{
+	u8 addr[ETHER_ADDR_LEN];
+
+	if (mac->mac_rev < MAC_REV_40)
+		return;
+	bcm4360_bmac_env_pub_etheraddr(mac, addr);
+	write_shm(mac, SHM_ETHERADDR, bytes_le16(addr));
+	write_shm(mac, SHM_ETHERADDR + 2, bytes_le16(addr + 2));
+	write_shm(mac, SHM_ETHERADDR + 4, bytes_le16(addr + 4));
+}
+
+/*
  * docs/re/spec/bmac-init.md, B1 step 32: the coexistence parameters, the
  * coexistence flags and the interface's MAC address in the shared memory.
  */
 static void bmac_init_btc_params(struct bcm4360_mac *mac)
 {
-	u8 addr[ETHER_ADDR_LEN];
 	const char *v;
 	u16 p;
 
@@ -1127,12 +1142,7 @@ static void bmac_init_btc_params(struct bcm4360_mac *mac)
 	}
 
 	/* step 32.4 */
-	if (mac->mac_rev >= MAC_REV_40) {
-		bcm4360_bmac_env_pub_etheraddr(mac, addr);
-		write_shm(mac, SHM_ETHERADDR, bytes_le16(addr));
-		write_shm(mac, SHM_ETHERADDR + 2, bytes_le16(addr + 2));
-		write_shm(mac, SHM_ETHERADDR + 4, bytes_le16(addr + 4));
-	}
+	bcm4360_bmac_upd_shm_etheraddr(mac);
 }
 
 /*

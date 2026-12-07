@@ -688,6 +688,7 @@ static void set_mac(struct bcm4360_core *c)
 
 	CORE_MAC_CALL(c, bcm4360_bmac_write_amt(m, AMT_OWN, (u8 *)c->pub + PUB_ETHERADDR,
 						AMT_ATTR_OWN));
+	CORE_MAC_CALL(c, bcm4360_bmac_upd_shm_etheraddr(m));
 	(void)w;
 	hw_memcpy(buf, (u8 *)c->pub + PUB_ETHERADDR, 6);
 	buf[6] = buf[7] = 0;
