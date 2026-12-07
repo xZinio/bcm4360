@@ -325,6 +325,21 @@ static void tx_pending(struct bcm4360_core *c, u32 fifo, s32 d)
 	*n += d;
 }
 
+u32 bcm4360_core_tx_pending(struct bcm4360_core *c)
+{
+	u32 fifo, n = 0;
+
+	if (!c->wlc_core)
+		return 0;
+	for (fifo = 0; fifo < FR_NFIFO; fifo++) {
+		s16 v = *(s16 *)((u8 *)c->wlc_core + CORE_TXPKTPEND + 2 * fifo);
+
+		if (v > 0)
+			n += v;
+	}
+	return n;
+}
+
 /* frames.md 3.2: the headroom needed in front of a frame */
 u32 bcm4360_core_tx_headroom(struct bcm4360_core *c)
 {

@@ -347,6 +347,36 @@ static void bcm4360_txdrop(struct bcm4360_dev *dev, struct sk_buff_head *q)
 		ieee80211_free_txskb(dev->ieee, skb);
 }
 
+/*
+ * The Duration field of a frame from mac80211's fast path, which leaves it 0 for the
+ * driver: as mac80211's own ieee80211_duration() for an unfragmented frame. Nothing for
+ * HT and VHT rates (mac80211 leaves those to the hardware as well) and group addresses;
+ * else SIFS and an ACK at the highest basic rate not above the frame's.
+ */
+static void bcm4360_tx_duration(struct ieee80211_hw *ieee, struct sk_buff *skb)
+{
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+	const struct ieee80211_tx_rate *r = &info->control.rates[0];
+	struct ieee80211_supported_band *sband;
+	struct ieee80211_vif *vif = info->control.vif;
+	int i, ack = 0;
+
+	if (!(info->control.flags & IEEE80211_TX_CTRL_FAST_XMIT) || skb->len < 24 || !vif ||
+	    !ieee80211_is_data(hdr->frame_control) || is_multicast_ether_addr(hdr->addr1) ||
+	    r->idx < 0 || (r->flags & (IEEE80211_TX_RC_MCS | IEEE80211_TX_RC_VHT_MCS)) ||
+	    info->band >= NUM_NL80211_BANDS)
+		return;
+	sband = ieee->wiphy->bands[info->band];
+	if (!sband || r->idx >= sband->n_bitrates)
+		return;
+	for (i = 0; i <= r->idx; i++)
+		if (vif->bss_conf.basic_rates & BIT(i))
+			ack = i;
+	hdr->duration_id = ieee80211_generic_frame_duration(ieee, vif, info->band, 10,
+							    &sband->bitrates[ack]);
+}
+
 static void bcm4360_tx(struct ieee80211_hw *ieee, struct ieee80211_tx_control *control,
 		       struct sk_buff *skb)
 {
@@ -361,6 +391,7 @@ static void bcm4360_tx(struct ieee80211_hw *ieee, struct ieee80211_tx_control *c
 		ieee80211_free_txskb(ieee, skb);
 		return;
 	}
+	bcm4360_tx_duration(ieee, skb);
 	memset(&p, 0, sizeof(p));
 	p.fifo = bcm4360_ac_fifo[skb_get_queue_mapping(skb)];
 	for (i = 0; i < IEEE80211_TX_MAX_RATES && info->control.rates[i].idx >= 0 &&
@@ -801,6 +832,31 @@ static void bcm4360_sw_scan_complete(struct ieee80211_hw *ieee, struct ieee80211
 	spin_unlock_bh(&dev->lock);
 }
 
+/*
+ * mac80211 waits here for the frames it gave us, among others before a software scan
+ * leaves the channel: without a flush it waits a fixed 100 ms instead (scan.c,
+ * ieee80211_scan_state_resume), with its queues stopped. `drop` is not acted on: the
+ * frames go out or time out as usual.
+ */
+#define BCM4360_FLUSH_MS	50
+
+static void bcm4360_flush(struct ieee80211_hw *ieee, struct ieee80211_vif *vif, u32 queues,
+			  bool drop)
+{
+	struct bcm4360_dev *dev = ieee->priv;
+	unsigned long end = jiffies + msecs_to_jiffies(BCM4360_FLUSH_MS);
+	u32 n;
+
+	for (;;) {
+		spin_lock_bh(&dev->lock);
+		n = dev->up ? bcm4360_core_tx_pending(dev->core) : 0;
+		spin_unlock_bh(&dev->lock);
+		if (!n || time_after(jiffies, end))
+			return;
+		usleep_range(500, 1000);
+	}
+}
+
 static int bcm4360_conf_tx(struct ieee80211_hw *ieee, struct ieee80211_vif *vif,
 			   unsigned int link_id, u16 ac,
 			   const struct ieee80211_tx_queue_params *q)
@@ -1064,6 +1120,7 @@ static const struct ieee80211_ops bcm4360_ops = {
 	.configure_filter = bcm4360_configure_filter,
 	.sw_scan_start = bcm4360_sw_scan_start,
 	.sw_scan_complete = bcm4360_sw_scan_complete,
+	.flush = bcm4360_flush,
 	.conf_tx = bcm4360_conf_tx,
 	.get_tsf = bcm4360_get_tsf,
 	.sta_add = bcm4360_sta_add,
@@ -1102,6 +1159,14 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 	ieee80211_hw_set(ieee, SIGNAL_DBM);
 	ieee80211_hw_set(ieee, RX_INCLUDES_FCS);	/* frames.md 1.8: the FCS stays on the frame */
 	ieee80211_hw_set(ieee, REPORTS_TX_ACK_STATUS);
+	/*
+	 * mac80211 runs its early transmit handlers when a frame is queued, and one of them
+	 * drops every data frame queued while a software scan is away from the channel
+	 * (tx.c, ieee80211_tx_h_check_assoc): half the traffic for as long as a scan runs.
+	 * Frames on the fast path skip those handlers, wait in mac80211's queue and go out
+	 * when the scan is back. bcm4360_tx_duration() does what the fast path asks of us.
+	 */
+	ieee80211_hw_set(ieee, SUPPORT_FAST_XMIT);
 	ieee80211_hw_set(ieee, MFP_CAPABLE);	/* BIP and management frames in software */
 	/* ps-keys.md 1.9: the core follows the null frames mac80211 sends and the TIM it parses
 	 * (PS_NULLFUNC_STACK, which also leaves dynamic power save to mac80211): independent of
