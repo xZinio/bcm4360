@@ -142,11 +142,22 @@ static u32 erom_read(struct bcm4360_core *c, u32 pos)
 	return hw_read32(c->hw->d11, pos);
 }
 
+/*
+ * Past EROM_LIMIT every position reads as an end marker. A card that does not
+ * answer (all ones after a failed reset, zeros from a window that points at
+ * nothing) has no end marker of its own, and the scan would otherwise run off
+ * the end of BAR0.
+ */
 static u32 erom_ent(struct bcm4360_core *c, u32 *pos, u32 mask, u32 match)
 {
 	for (;;) {
-		u32 w = erom_read(c, *pos);
+		u32 w;
 
+		if (*pos >= EROM_LIMIT) {
+			*pos += 4;
+			return EROM_END;
+		}
+		w = erom_read(c, *pos);
 		*pos += 4;
 		if (!mask)
 			return w;
@@ -208,8 +219,11 @@ static void ai_scan(struct bcm4360_core *c)
 		bool bridge = false;
 
 		cia = erom_ent(c, &pos, 0xe, 0);
-		if (cia == EROM_END)
+		if (cia == EROM_END) {
+			if (pos > EROM_LIMIT)
+				goto fail;	/* no end marker inside the window */
 			return;
+		}
 		cib = erom_ent(c, &pos, 0, 0);
 		if (cib & 0xe)
 			goto fail;

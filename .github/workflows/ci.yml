@@ -42,6 +42,8 @@ jobs:
           done
       - name: References to the specifications
         run: sh tests/references.sh
+      - name: EROM scan of a card that does not answer
+        run: sh tests/erom.sh
       - name: Broadcom's download and the firmware cutter
         run: |
           sh scripts/fetch-blob.sh
