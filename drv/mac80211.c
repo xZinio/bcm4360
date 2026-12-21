@@ -450,6 +450,47 @@ static void bcm4360_tkip_rx_next(struct bcm4360_dev *dev, struct sk_buff *skb, u
 	spin_unlock_bh(&dev->lock);
 }
 
+/*
+ * Whether the core's decryption flags may be believed for this frame. Only
+ * for a protected frame with an extended IV, for a key the driver loaded into
+ * that entry, a group key only for a group address (and with its key ID) and
+ * a pairwise key only for an individual one. Anything else (the microcode's
+ * flags on frames it did not decrypt, a corrupt receive header) goes to
+ * mac80211 as received: it decrypts the frame itself, or drops it.
+ * RX_FLAG_DECRYPTED on an unprotected frame would make mac80211 skip its drop
+ * of unencrypted frames.
+ */
+static bool bcm4360_rx_hwcrypt_ok(struct bcm4360_dev *dev, const struct sk_buff *skb, u8 entry)
+{
+	const struct ieee80211_hdr *hdr = (const struct ieee80211_hdr *)skb->data;
+	const struct ieee80211_key_conf *key;
+	unsigned int hl;
+	bool ok = false;
+	const u8 *iv;
+
+	if (entry >= BCM4360_NKEYS || skb->len < 24 ||
+	    !ieee80211_has_protected(hdr->frame_control))
+		return false;
+	hl = ieee80211_hdrlen(hdr->frame_control);
+	if (skb->len < hl + 8 + FCS_LEN)	/* the IV and the FCS at least */
+		return false;
+	iv = skb->data + hl;
+	if (!(iv[3] & 0x20))			/* ExtIV: CCMP and TKIP set it */
+		return false;
+	spin_lock_bh(&dev->lock);
+	key = dev->hwkey[entry];
+	if (key) {
+		bool pairwise = key->flags & IEEE80211_KEY_FLAG_PAIRWISE;
+
+		/* mac80211 takes the peer's pairwise key for an individual
+		 * frame whatever its key ID; a group key by its key ID */
+		ok = pairwise != is_multicast_ether_addr(hdr->addr1) &&
+		     (pairwise || (iv[3] >> 6) == key->keyidx);
+	}
+	spin_unlock_bh(&dev->lock);
+	return ok;
+}
+
 /* hand the frames and transmit status queued by the core's callbacks to
  * mac80211; called without the lock */
 void bcm4360_deliver(struct bcm4360_dev *dev)
@@ -485,9 +526,10 @@ void bcm4360_deliver(struct bcm4360_dev *dev)
 		 * the received frames decrypted (2026-11-08, nohwcrypt=1): mac80211 then
 		 * skipped its own decryption, the frames stayed encrypted and were lost, and
 		 * downloads ran at 0.5 Mbit/s. Without our key, mac80211 decrypts.
+		 * bcm4360_rx_hwcrypt_ok() has the other conditions.
 		 */
 		if ((rs.flags & (BCM4360_RX_DECRYPTED | BCM4360_RX_DECRYPT_ERR)) &&
-		    (rs.key >= BCM4360_NKEYS || !READ_ONCE(dev->hwkey[rs.key]))) {
+		    !bcm4360_rx_hwcrypt_ok(dev, skb, rs.key)) {
 			rs.flags &= ~(BCM4360_RX_DECRYPTED | BCM4360_RX_DECRYPT_ERR);
 			dev->rx_n_nokey++;
 		}
