@@ -156,6 +156,9 @@ static u8 bcm4360_ctl_chan(u16 cs)
 	}
 }
 
+/* the shortest frame passed to mac80211: an ACK (10 bytes) with its FCS */
+#define BCM4360_RX_MIN_LEN	(10 + FCS_LEN)
+
 static bool bcm4360_rx_status(struct bcm4360_dev *dev, const struct bcm4360_rxstatus *rs,
 			      struct ieee80211_rx_status *st)
 {
@@ -165,6 +168,10 @@ static bool bcm4360_rx_status(struct bcm4360_dev *dev, const struct bcm4360_rxst
 	int i;
 
 	memset(st, 0, sizeof(*st));
+	/* a band this card does not have (14e4:43a1, 43a2 are single band):
+	 * mac80211 WARNs for every such frame */
+	if (!dev->ieee->wiphy->bands[band])
+		return false;
 	/*
 	 * The control (primary 20 MHz) channel: mac80211 drops beacons whose
 	 * frequency is not its operating channel's. The low byte of a 40 or 80
@@ -218,10 +225,17 @@ static bool bcm4360_rx_status(struct bcm4360_dev *dev, const struct bcm4360_rxst
 		st->flag |= RX_FLAG_DECRYPTED;
 	switch (rs->enc) {
 	case 1:
+		/* we advertise HT MCS 0-23; mac80211 WARNs above 76, and
+		 * cfg80211_calculate_bitrate_ht() at 32 and above (station
+		 * dump, receive timestamp) */
+		if (rs->rate > 31)
+			return false;
 		st->encoding = RX_ENC_HT;
 		st->rate_idx = rs->rate;
 		break;
 	case 2:
+		if (rs->rate > 11 || rs->nss > 8)	/* likewise above VHT MCS 11, NSS 8 */
+			return false;
 		st->encoding = RX_ENC_VHT;
 		st->rate_idx = rs->rate;
 		st->nss = rs->nss ? : 1;
@@ -476,6 +490,13 @@ void bcm4360_deliver(struct bcm4360_dev *dev)
 	while ((skb = __skb_dequeue(&rxq))) {
 		struct bcm4360_rxstatus rs;
 
+		/* shorter than an ACK with its FCS: mac80211 WARNs for a frame
+		 * not longer than the FCS, and nothing this short is a frame */
+		if (skb->len < BCM4360_RX_MIN_LEN) {
+			dev->rx_n_badrate++;
+			dev_kfree_skb(skb);
+			continue;
+		}
 		memcpy(&rs, skb->cb, sizeof(rs));
 		if (rs.flags & BCM4360_RX_AMPDU)
 			dev->rx_n_ampdu++;
@@ -654,7 +675,7 @@ static void bcm4360_stop(struct ieee80211_hw *ieee, bool suspend)
 			 frames, d[0], d[1], d[2], d[3], d[4], d[5]);
 		dev_info(&dev->pdev->dev, "to mac80211: %u passed, %u in A-MPDUs; microcode said "
 			 "decrypted %u, decryption bad %u (dropped), either without our key %u "
-			 "(left to mac80211); unknown rate %u (dropped)\n",
+			 "(left to mac80211); bad rate, band or length %u (dropped)\n",
 			 dev->rx_n_passed, dev->rx_n_ampdu, dev->rx_n_decrypted,
 			 dev->rx_n_decrypt_err, dev->rx_n_nokey, dev->rx_n_badrate);
 	}
