@@ -11,6 +11,7 @@
 #include <linux/firmware.h>
 #include <linux/skbuff.h>
 #include <linux/spinlock.h>
+#include <linux/mutex.h>
 #include <net/mac80211.h>
 
 #include <bcm4360/core.h>
@@ -54,6 +55,9 @@ struct bcm4360_dev {
 
 	/* serialises every call into the core but bcm4360_core_isr() */
 	spinlock_t lock;
+	/* serialises bcm4360_deliver(): one context at a time hands frames and
+	 * transmit status to mac80211 */
+	struct mutex deliver_lock;
 	/* frames and transmit status the core reported while the lock was
 	 * held, handed to mac80211 after it is released; txdropq: frames the core
 	 * gave back without a status (bcm4360_plat_txdrop) */

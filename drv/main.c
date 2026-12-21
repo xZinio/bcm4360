@@ -169,6 +169,8 @@ static void bcm4360_restart_work(struct work_struct *work)
 		spin_lock_bh(&dev->lock);
 		bcm4360_core_down(dev->core);
 	}
+	/* without deliver_lock: mac80211 keeps this vif across the restart
+	 * and adds it again */
 	WRITE_ONCE(dev->vif, NULL);
 	dev->peer_map = 0;
 	memset(dev->hwkey, 0, sizeof(dev->hwkey));
@@ -227,6 +229,7 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	dev->ieee = ieee;
 	dev->pdev = pdev;
 	spin_lock_init(&dev->lock);
+	mutex_init(&dev->deliver_lock);
 	skb_queue_head_init(&dev->rxq);
 	skb_queue_head_init(&dev->txsq);
 	skb_queue_head_init(&dev->txdropq);
