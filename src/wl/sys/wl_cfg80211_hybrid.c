@@ -1630,6 +1630,7 @@ wl_cfg80211_get_key(struct wiphy *wiphy, struct net_device *dev,
 #endif
 	struct key_params params;
 	struct wl_wsec_key key;
+	u8 keybuf[DOT11_MAX_KEY_SIZE];
 	struct wl_cfg80211_priv *wl = wiphy_to_wl(wiphy);
 	struct wl_cfg80211_security *sec;
 	s32 wsec;
@@ -1648,8 +1649,10 @@ wl_cfg80211_get_key(struct wiphy *wiphy, struct net_device *dev,
 	}
 	key_endian_to_host(&key);
 
-	params.key_len = (u8) min_t(u8, DOT11_MAX_KEY_SIZE, key.len);
-	memcpy((char *)params.key, key.data, params.key_len);
+	/* params.key is NULL after the memset: the key goes to a buffer of ours */
+	params.key_len = (u8) min_t(u32, sizeof(keybuf), key.len);
+	memcpy(keybuf, key.data, params.key_len);
+	params.key = keybuf;
 
 	if ((err = wl_dev_ioctl(dev, WLC_GET_WSEC, &wsec, sizeof(wsec)))) {
 		return err;
@@ -1824,6 +1827,9 @@ wl_cfg80211_set_pmksa(struct wiphy *wiphy, struct net_device *dev,
 	s32 err = 0;
 	int i;
 
+	/* the core caches PMKIDs by BSSID only (not by SSID or FILS cache ID) */
+	if (!pmksa->bssid || !pmksa->pmkid)
+		return -EOPNOTSUPP;
 	for (i = 0; i < wl->pmk_list->pmkids.npmkid; i++)
 		if (!memcmp(pmksa->bssid, &wl->pmk_list->pmkids.pmkid[i].BSSID, ETHER_ADDR_LEN))
 			break;
@@ -1856,8 +1862,13 @@ wl_cfg80211_del_pmksa(struct wiphy *wiphy, struct net_device *dev,
 	s32 err = 0;
 	int i;
 
+	/* by BSSID only; nl80211 makes the PMKID of a delete optional */
+	if (!pmksa->bssid)
+		return -EOPNOTSUPP;
+	memset(&pmkid, 0, sizeof(pmkid));
 	memcpy(&pmkid.pmkid[0].BSSID, pmksa->bssid, ETHER_ADDR_LEN);
-	memcpy(&pmkid.pmkid[0].PMKID, pmksa->pmkid, WPA2_PMKID_LEN);
+	if (pmksa->pmkid)
+		memcpy(&pmkid.pmkid[0].PMKID, pmksa->pmkid, WPA2_PMKID_LEN);
 
 	WL_DBG(("del_pmksa,IW_PMKSA_REMOVE - PMKID: %pM =\n",
 		&pmkid.pmkid[0].BSSID));
@@ -3108,7 +3119,7 @@ static s32 wl_event_handler(void *data)
 			WL_ERR(("eqeue empty..\n"));
 			BUG();
 		}
-		if (wl->el.handler[e->etype]) {
+		if (e->etype < WLC_E_LAST && wl->el.handler[e->etype]) {
 			WL_DBG(("event type (%d)\n", e->etype));
 			wl->el.handler[e->etype] (wl, wl_to_ndev(wl), &e->emsg, e->edata);
 		} else {
