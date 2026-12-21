@@ -26,7 +26,13 @@ _Static_assert(sizeof(struct nvram_node) <= NVRAM_NODE_SIZE, "node of srom-otp.m
 
 /* nvram_init: the bus type of the file, the file, the work buffer */
 #define NVRAM_BUS_PCI		1
-#define NVRAM_FILE		"nvram.txt"
+/*
+ * Not the specification's "nvram.txt": a relative name is opened in the
+ * working directory of whatever process probes the card (modprobe run from a
+ * user's checkout, say), so anyone who can write there could add board
+ * variables the SROM does not set. Normally only root can write this path.
+ */
+#define NVRAM_FILE		"/lib/firmware/bcm4360/nvram.txt"
 #define NVRAM_BUF_SIZE		0x1000
 
 /* results */
@@ -51,19 +57,25 @@ static bool nvram_is_sep(char c)
 
 /*
  * docs/re/spec/srom-otp.md, "nvram_ro.c: the global NVRAM", nvram_init: read
- * the open image into buf block by block (each to the start of buf: only the
- * last block survives), make the separators NUL, end it with a NUL (buf[n],
- * one past the buffer for a full block). Result: the bytes of the block with
- * that NUL.
+ * the open image into buf, make the separators NUL, end it with a NUL.
+ * Result: the bytes read with that NUL, or NVRAM_ERR.
+ *
+ * Not in the specification, which reads block by block to the start of buf
+ * (only the last block survives): the file is read as one block of at most
+ * NVRAM_BUF_SIZE - 1 bytes, so that the NUL after it stays inside buf (after
+ * a full block it was written one past it); a longer file is refused rather
+ * than cut to its last block, and so is a read error (the loop never ended
+ * on one: a directory named like the file hung the probe).
  */
 static s32 nvram_read_image(char *buf, void *img)
 {
-	s32 n = 0;
-	s32 r;
+	s32 n;
 	s32 i;
+	char c;
 
-	while ((r = osl_os_get_image_block(buf, NVRAM_BUF_SIZE, img)) != 0)
-		n = r;
+	n = osl_os_get_image_block(buf, NVRAM_BUF_SIZE - 1, img);
+	if (n < 0 || (n == NVRAM_BUF_SIZE - 1 && osl_os_get_image_block(&c, 1, img) != 0))
+		return NVRAM_ERR;
 	for (i = 0; i < n; i++)
 		if (nvram_is_sep(buf[i]))
 			buf[i] = '\0';
@@ -92,6 +104,10 @@ s32 bcm4360_nvram_init(void *osh, u32 bustype)
 	}
 	n = nvram_read_image(buf, img);
 	osl_os_close_image(img);
+	if (n < 0) {
+		osl_mfree(osh, buf, NVRAM_BUF_SIZE);
+		return NVRAM_ERR;
+	}
 	copy = osl_malloc(osh, (u32)n);
 	if (copy) {
 		hw_memcpy(copy, buf, (size_t)n);
