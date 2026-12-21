@@ -1096,7 +1096,17 @@ void *
 osl_os_open_image(char *filename)
 {
 	struct file *fp;
+	char path[64];
 
+	/* a relative name would be opened in the working directory of whatever
+	 * process probes the card (Broadcom's own nvram_init, open_nvram=0,
+	 * opens "nvram.txt"): the driver's firmware directory instead */
+	if (filename[0] != '/') {
+		if (snprintf(path, sizeof(path), "/lib/firmware/bcm4360/%s", filename) >=
+		    (int)sizeof(path))
+			return NULL;
+		filename = path;
+	}
 	fp = filp_open(filename, O_RDONLY, 0);
 
 	 if (IS_ERR(fp))
