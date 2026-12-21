@@ -206,6 +206,11 @@ struct bcm4360_dma {
 	/* bcm4360_dma_txfree_set(); NULL: osl_pktfree */
 	void (*txfree)(void *ctx, void *pkt);
 	void *txfree_ctx;
+	/* Not in the specification: receive buffers still to come of a
+	 * multi-buffer frame that bcm4360_dma_rx() dropped before the hardware
+	 * had finished it. They carry no receive header of their own and must
+	 * never be parsed as frames. */
+	u16 rxskip;
 };
 
 _Static_assert(__builtin_offsetof(struct bcm4360_dma, pub) == 0,
@@ -1192,6 +1197,7 @@ void bcm4360_dma_rxinit(struct bcm4360_dma *di)
 	di->rs0cd = 0;
 	di->rxout = 0;
 	di->rxin = 0;
+	di->rxskip = 0;
 	osl_memset((void *)di->rxd, 0, di->nrxd * sizeof(struct dma64_desc));
 
 	if (!di->aligndesc_4k) {
@@ -1270,6 +1276,21 @@ void *bcm4360_dma_rx(struct bcm4360_dma *di)
 	u8 *data;
 
 	for (;;) {
+		/*
+		 * Not in the specification: first drop the rest of a multi-buffer
+		 * frame dropped earlier. Parsed as a frame of its own, the payload at
+		 * the start of such a buffer (data from the air) would be taken for
+		 * a receive header: length, status words, the "decrypted" flag and
+		 * the key entry.
+		 */
+		while (di->rxskip) {
+			p = bcm4360_dma_getnextrxp(di, false);
+			if (!p)
+				return NULL;
+			osl_pktfree(di->osh, p, false);
+			di->rxskip--;
+		}
+
 		/* step 1 */
 		head = bcm4360_dma_getnextrxp(di, false);
 		if (!head)
@@ -1287,8 +1308,14 @@ void *bcm4360_dma_rx(struct bcm4360_dma *di)
 		tail = head;
 		while (resid > 0) {
 			p = bcm4360_dma_getnextrxp(di, false);
-			if (!p)
+			if (!p) {
+				/* the hardware has not finished the frame: its
+				 * remaining buffers are dropped when they arrive
+				 * (at most a ring's worth, for a corrupt length) */
+				di->rxskip = (u16)dma_min(((u32)resid + bufsize - 1) / bufsize,
+							  di->nrxd);
 				break;
+			}
 			osl_pktsetnext(tail, p);
 			osl_pktsetlen(di->osh, p, dma_min((u32)resid, bufsize));
 			resid -= (s32)bufsize;
@@ -1364,6 +1391,7 @@ void bcm4360_dma_rxreclaim(struct bcm4360_dma *di)
 
 	while ((p = bcm4360_dma_getnextrxp(di, true)))
 		osl_pktfree(di->osh, p, false);
+	di->rxskip = 0;
 }
 
 /* docs/re/spec/bmac-data.md, P38 dma_getnextrxp (slot 0x0e8) */
