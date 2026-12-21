@@ -1686,17 +1686,24 @@ wl_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 		bcmerror = BCME_BUFTOOLONG;
 		goto done2;
 	}
+	if (!ioc.buf && ioc.len) {
+		bcmerror = BCME_BADARG;
+		goto done2;
+	}
 
-	if (ioc.buf) {
-		if (!(buf = (void *) MALLOC(wl->osh, WLC_IOCTL_MAXLEN))) {
-			bcmerror = BCME_NORESOURCE;
-			goto done2;
-		}
-
-		if (copy_from_user(buf, ioc.buf, ioc.len)) {
-			bcmerror = BCME_BADADDR;
-			goto done1;
-		}
+	/*
+	 * A buffer even when the caller passed none (a request of length 0), so
+	 * that Broadcom's core is never handed NULL; zeroed, so that it never
+	 * sees stale heap past the caller's data.
+	 */
+	if (!(buf = (void *) MALLOC(wl->osh, WLC_IOCTL_MAXLEN))) {
+		bcmerror = BCME_NORESOURCE;
+		goto done2;
+	}
+	bzero(buf, WLC_IOCTL_MAXLEN);
+	if (ioc.buf && copy_from_user(buf, ioc.buf, ioc.len)) {
+		bcmerror = BCME_BADADDR;
+		goto done1;
 	}
 
 	WL_LOCK(wl);
@@ -1704,11 +1711,9 @@ wl_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 	WL_UNLOCK(wl);
 
 done1:
-	if (ioc.buf) {
-		if (copy_to_user(ioc.buf, buf, ioc.len))
-			bcmerror = BCME_BADADDR;
-		MFREE(wl->osh, buf, WLC_IOCTL_MAXLEN);
-	}
+	if (ioc.buf && copy_to_user(ioc.buf, buf, ioc.len))
+		bcmerror = BCME_BADADDR;
+	MFREE(wl->osh, buf, WLC_IOCTL_MAXLEN);
 
 done2:
 	ASSERT(VALID_BCMERROR(bcmerror));
@@ -3325,6 +3330,10 @@ wl_proc_write(struct file *filp, const char __user *buff, size_t length, loff_t 
 	int from_user = 0;
 	int bcmerror;
 
+	/* uid 0 alone is not enough (root in a container): the same right as
+	 * for the private ioctl */
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
 	if (length == 0 || length > 2) {
 
 		WL_ERROR(("%s: Invalid data length\n", __FUNCTION__));
@@ -3341,6 +3350,10 @@ wl_proc_write(struct file *filp, const char __user *buff, size_t length, loff_t 
 
 	if (from_user >= 0x30)
 		from_user -= 0x30;
+	/* 0 off, 1 to 3 the monitor modes: anything else only reached an
+	 * ASSERT that is not compiled in */
+	if (from_user > 3)
+		return -EINVAL;
 
 	WL_LOCK(wl);
 	bcmerror = wlc_ioctl(wl->wlc, WLC_SET_MONITOR, &from_user, sizeof(int), NULL);
