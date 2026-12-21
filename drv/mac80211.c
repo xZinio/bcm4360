@@ -451,8 +451,8 @@ static void bcm4360_tkip_rx_next(struct bcm4360_dev *dev, struct sk_buff *skb, u
 }
 
 /* hand the frames and transmit status queued by the core's callbacks to
- * mac80211; called without the lock */
-void bcm4360_deliver(struct bcm4360_dev *dev)
+ * mac80211; called without the lock, under deliver_lock */
+static void bcm4360_deliver_locked(struct bcm4360_dev *dev)
 {
 	struct sk_buff_head rxq, txsq, txdropq;
 	struct ieee80211_vif *vif;
@@ -617,6 +617,19 @@ void bcm4360_deliver(struct bcm4360_dev *dev)
 	}
 }
 
+/*
+ * mac80211 must not be given received frames or transmit status by two
+ * contexts at once (ieee80211_rx_ni(), ieee80211_tx_status_ni()), and the
+ * batches must reach it in the order the core queued them: the IRQ thread,
+ * the timers' work and the stop, suspend and restart paths all deliver.
+ */
+void bcm4360_deliver(struct bcm4360_dev *dev)
+{
+	mutex_lock(&dev->deliver_lock);
+	bcm4360_deliver_locked(dev);
+	mutex_unlock(&dev->deliver_lock);
+}
+
 /* ------------------------------------------------------------ operations */
 
 static int bcm4360_start(struct ieee80211_hw *ieee)
@@ -687,7 +700,11 @@ static void bcm4360_remove_interface(struct ieee80211_hw *ieee, struct ieee80211
 {
 	struct bcm4360_dev *dev = ieee->priv;
 
+	/* under deliver_lock: once this returns, no bcm4360_deliver() still
+	 * holds the vif for a BlockAckReq, and mac80211 may free it */
+	mutex_lock(&dev->deliver_lock);
 	WRITE_ONCE(dev->vif, NULL);
+	mutex_unlock(&dev->deliver_lock);
 }
 
 static int bcm4360_config(struct ieee80211_hw *ieee, int radio_idx, u32 changed)
