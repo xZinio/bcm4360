@@ -30,6 +30,21 @@ ver=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"$/\1/p' dkms.conf)
 kver=$(uname -r)
 kdir=/lib/modules/$kver/build
 
+# Detect a running systemd environment.
+have_systemd=0
+
+if command -v systemctl >/dev/null 2>&1 &&
+   [ -d /run/systemd/system ]; then
+    have_systemd=1
+fi
+
+# The open driver currently relies on systemd services
+# for automatic fallback and connection monitoring.
+if [ "$open" -eq 1 ] && [ "$have_systemd" -eq 0 ]; then
+    echo "install.sh: --open is not yet supported on non-systemd systems" >&2
+    exit 1
+fi
+
 # ---- checks and preparation; nothing installed yet ---------------------------
 
 need() {
@@ -37,6 +52,12 @@ need() {
 }
 need dkms "install your distribution's dkms package"
 need make "install your distribution's build tools"
+
+# Void Linux uses zstd for compressed kernel modules.
+if command -v xbps-install >/dev/null 2>&1; then
+    need zstd "install zstd with xbps-install -S zstd"
+fi
+
 [ "$open" -eq 0 ] || need python3 "install.sh --open needs it to cut the firmware data"
 [ -d "$kdir" ] || { echo "install.sh: no headers for kernel $kver in $kdir" >&2; exit 1; }
 # the kernels bcm4360_open builds for, as DKMS knows them (dkms-open.conf)
@@ -146,17 +167,33 @@ else
 	rm -f /etc/modprobe.d/bcm4360-open.conf
 fi
 
-# the watchdog ran from a timer up to 1.2.1
-systemctl disable --now bcm4360-watchdog.timer 2>/dev/null || true
-rm -f /etc/systemd/system/bcm4360-watchdog.timer
-install -Dm755 systemd/bcm4360-fallback /usr/local/lib/bcm4360/bcm4360-fallback
-install -Dm644 systemd/bcm4360-fallback.service /etc/systemd/system/bcm4360-fallback.service
-install -Dm755 systemd/bcm4360-watchdog /usr/local/lib/bcm4360/bcm4360-watchdog
-install -Dm644 systemd/bcm4360-watchdog.service /etc/systemd/system/bcm4360-watchdog.service
-systemctl daemon-reload
-systemctl enable bcm4360-fallback.service
-systemctl enable bcm4360-watchdog.service
-systemctl restart bcm4360-watchdog.service
+# Install watchdog and fallback services on systemd systems.
+if [ "$have_systemd" -eq 1 ]; then
+    # The watchdog ran from a timer up to 1.2.1.
+    systemctl disable --now bcm4360-watchdog.timer 2>/dev/null || true
+    rm -f /etc/systemd/system/bcm4360-watchdog.timer
+
+    install -Dm755 systemd/bcm4360-fallback \
+        /usr/local/lib/bcm4360/bcm4360-fallback
+
+    install -Dm644 systemd/bcm4360-fallback.service \
+        /etc/systemd/system/bcm4360-fallback.service
+
+    install -Dm755 systemd/bcm4360-watchdog \
+        /usr/local/lib/bcm4360/bcm4360-watchdog
+
+    install -Dm644 systemd/bcm4360-watchdog.service \
+        /etc/systemd/system/bcm4360-watchdog.service
+
+    systemctl daemon-reload
+    systemctl enable bcm4360-fallback.service
+    systemctl enable bcm4360-watchdog.service
+    systemctl restart bcm4360-watchdog.service
+else
+    echo "Non-systemd system detected."
+    echo "Skipping watchdog and fallback services."
+fi
+
 depmod -a
 
 echo
@@ -167,5 +204,9 @@ if [ "$open" -eq 1 ]; then
 else
 	echo "bcm4360 $ver installed; it takes over from the next boot."
 	echo "To switch right now instead (drops Wi-Fi for ~10 s):"
-	echo "  sudo rmmod bcm4360; sudo modprobe bcm4360; sudo systemctl restart wpa_supplicant"
+	if [ "$have_systemd" -eq 1 ]; then
+            echo " sudo rmmod bcm4360; sudo modprobe bcm4360; sudo systemctl restart wpa_supplicant"
+        else
+            echo " reboot to activate the installed driver."
+        fi
 fi
