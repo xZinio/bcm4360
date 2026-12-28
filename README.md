@@ -132,11 +132,12 @@ Python 3 for `--open`):
 sudo pacman -S --needed base-devel linux-headers dkms curl git python            # Arch
 sudo apt install build-essential linux-headers-$(uname -r) dkms curl git python3 # Debian, Ubuntu
 sudo dnf install kernel-devel make gcc dkms curl git python3                     # Fedora
+sudo xbps-install -S base-devel linux$(uname -r | cut -d'.' -f1,2)-headers dkms curl git zstd    # Void
 ```
 
 Recommended: also install your distribution's `wl` driver (`broadcom-wl-dkms`
-on Arch, `broadcom-sta-dkms` on Debian/Ubuntu). The fallback service loads it
-if this driver is ever missing.
+on Arch and Void, `broadcom-sta-dkms` on Debian/Ubuntu). On systemd-based
+systems, the fallback service loads it if this driver is ever missing.
 
 **3. Download and install:**
 
@@ -156,6 +157,8 @@ To use `bcm4360_open`, the driver without Broadcom's code, instead:
 ```sh
 sudo sh scripts/install.sh --open
 ```
+
+The `--open` option is currently unsupported on non-systemd systems (such as Void Linux).
 
 It also cuts the microcode and tables out of Broadcom's download into
 `/lib/firmware/bcm4360/`. `bcm4360_open` needs Linux 6.17 or newer.
@@ -258,6 +261,9 @@ and take effect after a reboot.
   profile on 5 GHz: `nmcli con modify NAME 802-11-wireless.band a`.
 - The blocklist also blocks `bcma`. Don't install on a machine that needs it
   for another Broadcom device.
+- On non-systemd systems (such as Void Linux), the watchdog and fallback
+  services are not installed. The `--open` installation option is currently
+  unsupported on these systems.
 
 ## How it is made
 
